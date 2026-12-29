@@ -22,6 +22,7 @@
   header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;}
   #stateHint{background:rgba(11,18,32,.72);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.12);
     border-radius:14px;padding:10px 14px;max-width:78%;font-size:15px;line-height:1.35;}
+  #stateHint.large{font-size:19px;font-weight:600;line-height:1.4;}
   #stateHint small{display:block;color:var(--muted);font-size:12px;margin-top:3px;}
   #muteBtn{background:rgba(11,18,32,.72);border:1px solid rgba(255,255,255,.15);color:var(--fg);
     border-radius:12px;width:46px;height:46px;font-size:20px;flex:0 0 auto;}
@@ -36,6 +37,9 @@
   #counterPill{background:rgba(17,26,46,.85);border:1px solid rgba(255,255,255,.15);border-radius:999px;
     padding:9px 20px;font-size:16px;font-weight:600;}
   #counterPill span{color:var(--ok);}
+  #finishBtn{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);transform:translateX(-50%);z-index:35;
+    background:rgba(239,68,68,.9);border:none;color:#fff;font-size:15px;font-weight:600;
+    padding:12px 24px;border-radius:999px;box-shadow:0 6px 24px rgba(239,68,68,.4);}
   #startCamBtn{position:fixed;left:50%;top:58%;transform:translate(-50%,-50%);z-index:30;
     background:var(--accent);border:none;color:#fff;font-size:16px;font-weight:600;
     padding:14px 26px;border-radius:999px;box-shadow:0 6px 24px rgba(59,130,246,.4);}
@@ -71,6 +75,7 @@
 
 <div id="flash"></div>
 <button id="startCamBtn" hidden>Tap to start camera</button>
+<button id="finishBtn" hidden>Finished Scanning</button>
 <div id="banner" hidden></div>
 
 <script src="config.js"></script>
@@ -95,6 +100,7 @@
   var countNum    = document.getElementById('countNum');
   var flash       = document.getElementById('flash');
   var startCamBtn = document.getElementById('startCamBtn');
+  var finishBtn   = document.getElementById('finishBtn');
   var banner      = document.getElementById('banner');
 
   /* ============================== state ============================== */
@@ -224,14 +230,17 @@
   function render() {
     if (appState === 'INITIAL') {
       stateHint.innerHTML = 'Scan the classroom QR code<small>Teacher &amp; student codes only work after the room is validated</small>';
-      counterPill.hidden = true; teacherTag.hidden = true;
+      counterPill.hidden = true; teacherTag.hidden = true; finishBtn.hidden = true;
     } else if (appState === 'AWAITING_TEACHER') {
+      stateHint.className = 'large';
       stateHint.innerHTML = 'Room: <b>' + escapeHtml(roomLabel || '?') + '</b><small>Teacher: scan your own teacher QR to check in</small>';
-      counterPill.hidden = true; teacherTag.hidden = true;
+      counterPill.hidden = true; teacherTag.hidden = true; finishBtn.hidden = false;
     } else if (appState === 'SCANNING') {
+      stateHint.className = '';
       stateHint.innerHTML = 'Scan student badges<small>Keep scanning — one beep per new student</small>';
       counterPill.hidden = false; countNum.textContent = String(scannedCount);
       teacherTag.hidden = !teacherName; teacherTag.textContent = teacherName ? ('✓ ' + teacherName) : '';
+      finishBtn.hidden = false;
     }
   }
   function escapeHtml(s) {
@@ -282,6 +291,15 @@
         render(); saveSession(); hideBanner(); sndSuccess(); doFlash('ok');
       } else { handleApiError(res); }
     }).catch(function () { showBanner('Network error — check connection and retry.', true); });
+  }
+
+  function finishScanning() {
+    stopCamera();
+    clearSession();
+    appState = 'INITIAL';
+    render();
+    startCamBtn.hidden = false;
+    showBanner('Session ended. Tap to restart camera.');
   }
   function clearSessionSoftKeepCount() { /* placeholder to keep intent explicit */ }
 
@@ -408,6 +426,7 @@
   }
 
   startCamBtn.addEventListener('click', function () { ensureAudio(); startCamera().catch(function () {}); });
+  finishBtn.addEventListener('click', function () { sndSuccess(); doFlash('ok'); finishScanning(); });
 
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { stopCamera(); }
