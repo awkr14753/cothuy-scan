@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>Cothuy Check-in</title>
+<style>
+  :root{
+    --bg:#0b1220; --card:#111a2e; --fg:#e8eefc; --muted:#93a1bd;
+    --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --accent:#3b82f6;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--fg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    overflow:hidden; overscroll-behavior:none;}
+  #cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000;}
+  #overlay{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:space-between;
+    padding:calc(env(safe-area-inset-top,0px) + 12px) 14px calc(env(safe-area-inset-bottom,0px) + 18px);
+    pointer-events:none;}
+  #overlay button{pointer-events:auto;}
+  header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;}
+  #stateHint{background:rgba(11,18,32,.72);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.12);
+    border-radius:14px;padding:10px 14px;max-width:78%;font-size:15px;line-height:1.35;}
+  #stateHint small{display:block;color:var(--muted);font-size:12px;margin-top:3px;}
+  #muteBtn{background:rgba(11,18,32,.72);border:1px solid rgba(255,255,255,.15);color:var(--fg);
+    border-radius:12px;width:46px;height:46px;font-size:20px;flex:0 0 auto;}
+  #mid{display:flex;flex-direction:column;align-items:center;gap:14px;}
+  #frameGuide{width:min(64vw,300px);aspect-ratio:1/1;border:2.5px solid rgba(255,255,255,.75);
+    border-radius:22px;box-shadow:0 0 0 200vmax rgba(4,8,16,.35);}
+  #frameGuide.shake{animation:shake .4s;}
+  @keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-9px)}40%{transform:translateX(8px)}60%{transform:translateX(-6px)}80%{transform:translateX(5px)}}
+  #teacherTag{background:rgba(17,26,46,.8);border:1px solid rgba(255,255,255,.12);border-radius:999px;
+    padding:5px 14px;font-size:13px;color:var(--muted);}
+  #bottom{display:flex;flex-direction:column;align-items:center;gap:10px;}
+  #counterPill{background:rgba(17,26,46,.85);border:1px solid rgba(255,255,255,.15);border-radius:999px;
+    padding:9px 20px;font-size:16px;font-weight:600;}
+  #counterPill span{color:var(--ok);}
+  #startCamBtn{position:fixed;left:50%;top:58%;transform:translate(-50%,-50%);z-index:30;
+    background:var(--accent);border:none;color:#fff;font-size:16px;font-weight:600;
+    padding:14px 26px;border-radius:999px;box-shadow:0 6px 24px rgba(59,130,246,.4);}
+  #flash{position:fixed;inset:0;z-index:20;pointer-events:none;opacity:0;}
+  #flash.ok{animation:flashAnim .55s ease-out;background:radial-gradient(circle at 50% 45%, rgba(34,197,94,.5), rgba(34,197,94,.12) 60%, transparent);}
+  #flash.warn{animation:flashAnim .55s ease-out;background:radial-gradient(circle at 50% 45%, rgba(245,158,11,.5), rgba(245,158,11,.12) 60%, transparent);}
+  #flash.err{animation:flashAnim .6s ease-out;background:radial-gradient(circle at 50% 45%, rgba(239,68,68,.5), rgba(239,68,68,.14) 60%, transparent);}
+  @keyframes flashAnim{0%{opacity:0}12%{opacity:1}100%{opacity:0}}
+  #banner{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);transform:translateX(-50%);
+    z-index:40;background:var(--card);border:1px solid rgba(255,255,255,.16);border-radius:14px;
+    padding:12px 18px;font-size:14px;line-height:1.4;max-width:88vw;text-align:center;
+    box-shadow:0 8px 30px rgba(0,0,0,.5);}
+  #banner.err{border-color:rgba(239,68,68,.5);}
+  [hidden]{display:none !important;}
+</style>
+</head>
+<body>
+<video id="cam" autoplay muted playsinline></video>
+
+<div id="overlay">
+  <header>
+    <div id="stateHint">Loading…<small id="hintSub"></small></div>
+    <button id="muteBtn" title="Toggle sound" aria-label="Toggle sound">🔊</button>
+  </header>
+  <div id="mid">
+    <div id="frameGuide"></div>
+    <div id="teacherTag" hidden></div>
+  </div>
+  <div id="bottom">
+    <div id="counterPill" hidden>Students scanned: <span id="countNum">0</span></div>
+  </div>
+</div>
+
+<div id="flash"></div>
+<button id="startCamBtn" hidden>Tap to start camera</button>
+<div id="banner" hidden></div>
+
+<script src="config.js"></script>
+<script src="jsqr.min.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* ============================== config ============================== */
+  var CFG = window.COTHUY_CONFIG || {};
+  var API_BASE = String(CFG.API_BASE || '').trim();
+  var apiConfigured = API_BASE !== '' && API_BASE.indexOf('REPLACE') === -1;
+
+  /* ============================ elements ============================= */
+  var video       = document.getElementById('cam');
+  var stateHint   = document.getElementById('stateHint');
+  var hintSub     = document.getElementById('hintSub');
+  var muteBtn     = document.getElementById('muteBtn');
+  var frameGuide  = document.getElementById('frameGuide');
+  var teacherTag  = document.getElementById('teacherTag');
+  var counterPill = document.getElementById('counterPill');
+  var countNum    = document.getElementById('countNum');
+  var flash       = document.getElementById('flash');
+  var startCamBtn = document.getElementById('startCamBtn');
+  var banner      = document.getElementById('banner');
+
+  /* ============================== state ============================== */
+  // INITIAL -> AWAITING_TEACHER -> SCANNING ; EXPIRED resets to INITIAL.
+  var appState     = 'INITIAL';
+  var sessionToken = null;
+  var roomLabel    = null;
+  var teacherName  = null;
+  var scannedCount = 0;
+
+  var muted = localStorage.getItem('cothuy_muted') === '1';
+  var lastDecode = { content: null, time: 0 };
+  var apiQueue = Promise.resolve(); // serialize API calls (avoids client-side races)
+  var bannerTimer = null;
+
+  /* ============================== audio ============================= */
+  var actx = null;
+  function ensureAudio() {
+    if (!actx) {
+      try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { actx = null; }
+    }
+    if (actx && actx.state === 'suspended') { actx.resume().catch(function () {}); }
+  }
+  document.addEventListener('pointerdown', ensureAudio);
+
+  function tone(freq, durSec, type, vol) {
+    if (muted || !actx) return;
+    try {
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = type || 'sine';
+      o.frequency.value = freq;
+      var t0 = actx.currentTime;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(vol || 0.25, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + durSec);
+      o.connect(g); g.connect(actx.destination);
+      o.start(t0); o.stop(t0 + durSec + 0.05);
+    } catch (e) { /* audio is best-effort */ }
+  }
+  function sndSuccess() { tone(988, 0.13, 'sine', 0.28); }
+  function sndDup()     { tone(392, 0.09, 'sine', 0.2); setTimeout(function(){ tone(392, 0.09, 'sine', 0.2); }, 150); }
+  function sndErr()     { tone(185, 0.3, 'sawtooth', 0.14); }
+
+  /* ======================= visual feedback ========================== */
+  function doFlash(kind) {           // kind: 'ok' | 'warn' | 'err'
+    flash.className = '';
+    void flash.offsetWidth;          // restart animation
+    flash.classList.add(kind);
+  }
+  function shake() {
+    frameGuide.classList.remove('shake');
+    void frameGuide.offsetWidth;
+    frameGuide.classList.add('shake');
+  }
+  function showBanner(msg, isErr, sticky) {
+    banner.textContent = msg;
+    banner.className = isErr ? 'err' : '';
+    banner.hidden = false;
+    if (bannerTimer) clearTimeout(bannerTimer);
+    if (!sticky) bannerTimer = setTimeout(function () { banner.hidden = true; }, 6000);
+  }
+  function hideBanner() { banner.hidden = true; if (bannerTimer) clearTimeout(bannerTimer); }
+
+  /* ============================= JSONP ============================== */
+  function apiCall(action, params) {
+    return new Promise(function (resolve, reject) {
+      var cbName = 'cothuyCb_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1e6).toString(36);
+      var url;
+      try { url = new URL(API_BASE); } catch (e) { reject(new Error('bad_api_base')); return; }
+      url.searchParams.set('action', action);
+      Object.keys(params || {}).forEach(function (k) { url.searchParams.set(k, params[k]); });
+      url.searchParams.set('callback', cbName);
+
+      var script = document.createElement('script');
+      var done = false;
+      var timer = setTimeout(function () { finish(null, new Error('timeout')); }, 12000);
+
+      function cleanup() {
+        clearTimeout(timer);
+        try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+        if (script.parentNode) script.parentNode.removeChild(script);
+      }
+      function finish(data, err) {
+        if (done) return; done = true; cleanup();
+        if (err) reject(err); else resolve(data);
+      }
+      window[cbName] = function (data) { finish(data, null); };
+      script.onerror = function () { finish(null, new Error('network')); };
+      script.src = url.toString();
+      document.head.appendChild(script);
+    });
+  }
+  // All API traffic goes through this queue so scans are processed one at a time.
+  function queuedApi(action, params) {
+    var p = apiQueue.then(function () { return apiCall(action, params); },
+                         function () { return apiCall(action, params); });
+    apiQueue = p.catch(function () {}); // never let the queue die on an error
+    return p;
+  }
+
+  /* ========================= session storage ======================== */
+  function saveSession() {
+    try {
+      sessionStorage.setItem('cothuy_session', JSON.stringify({
+        token: sessionToken, room: roomLabel, teacher: teacherName,
+        count: scannedCount, state: appState
+      }));
+    } catch (e) {}
+  }
+  function loadSession() {
+    try {
+      var s = JSON.parse(sessionStorage.getItem('cothuy_session') || 'null');
+      if (s && s.token) {
+        sessionToken = s.token; roomLabel = s.room || null; teacherName = s.teacher || null;
+        scannedCount = s.count || 0; appState = s.state || 'INITIAL';
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  function clearSession() {
+    sessionToken = null; roomLabel = null; teacherName = null; scannedCount = 0;
+    try { sessionStorage.removeItem('cothuy_session'); } catch (e) {}
+  }
+
+  /* ========================= UI rendering =========================== */
+  function render() {
+    if (appState === 'INITIAL') {
+      stateHint.innerHTML = 'Scan the classroom QR code<small>Teacher &amp; student codes only work after the room is validated</small>';
+      counterPill.hidden = true; teacherTag.hidden = true;
+    } else if (appState === 'AWAITING_TEACHER') {
+      stateHint.innerHTML = 'Room: <b>' + escapeHtml(roomLabel || '?') + '</b><small>Teacher: scan your own teacher QR to check in</small>';
+      counterPill.hidden = true; teacherTag.hidden = true;
+    } else if (appState === 'SCANNING') {
+      stateHint.innerHTML = 'Scan student badges<small>Keep scanning — one beep per new student</small>';
+      counterPill.hidden = false; countNum.textContent = String(scannedCount);
+      teacherTag.hidden = !teacherName; teacherTag.textContent = teacherName ? ('✓ ' + teacherName) : '';
+    }
+  }
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  /* ====================== API action handlers ======================= */
+  var ERR_MSG = {
+    bad_code:        'Wrong access code for this room.',
+    unknown_room:    'Unrecognized classroom QR.',
+    room_inactive:   'This room is not active. Contact admin.',
+    rate_limited:    'Too many failed attempts — locked temporarily.',
+    unknown_teacher: 'Unrecognized teacher code.',
+    teacher_inactive:'Teacher account is inactive. Contact admin.',
+    no_operator:     'Teacher must check in first.',
+    unknown_student: 'Unrecognized student badge.',
+    badge_inactive:  'Badge is not active (lost / reissued?). Contact admin.'
+  };
+
+  function handleApiError(res) {
+    if (res && res.error === 'expired_session') {
+      clearSession(); appState = 'INITIAL'; render();
+      showBanner('Session expired — please scan the classroom QR again.', true);
+      sndErr(); shake();
+      return;
+    }
+    doFlash('err'); shake(); sndErr();
+    var msg = (res && (ERR_MSG[res.error] || res.message)) || 'Something went wrong. Try again.';
+    if (res && res.error === 'rate_limited' && res.retryAfterSec) {
+      msg += ' (' + Math.ceil(res.retryAfterSec / 60) + ' min)';
+    }
+    showBanner(msg, true);
+  }
+
+  function validateClassroom(r, k) {
+    if (sessionToken && appState !== 'INITIAL') {
+      showBanner('A session is already active in this room.');
+      return Promise.resolve();
+    }
+    return queuedApi('validate_classroom', { r: r, k: k }).then(function (res) {
+      if (res.ok) {
+        clearSessionSoftKeepCount();
+        sessionToken = res.sessionToken;
+        roomLabel = res.roomLabel || res.roomName || null;
+        scannedCount = 0; appState = 'AWAITING_TEACHER';
+        render(); saveSession(); hideBanner(); sndSuccess(); doFlash('ok');
+      } else { handleApiError(res); }
+    }).catch(function () { showBanner('Network error — check connection and retry.', true); });
+  }
+  function clearSessionSoftKeepCount() { /* placeholder to keep intent explicit */ }
+
+  function teacherCheckin(t) {
+    if (!sessionToken) { showBanner('Scan the classroom QR first.', true); sndErr(); return Promise.resolve(); }
+    return queuedApi('teacher_checkin', { s: sessionToken, t: t }).then(function (res) {
+      if (res.ok) {
+        teacherName = res.teacherName || teacherName;
+        appState = 'SCANNING'; render(); saveSession(); hideBanner();
+        sndSuccess(); doFlash('ok');
+        if (res.noop) showBanner('Already checked in — continuing session.');
+      } else { handleApiError(res); }
+    }).catch(function () { showBanner('Network error — check connection and retry.', true); });
+  }
+
+  function studentScan(s) {
+    if (!sessionToken) { showBanner('Scan the classroom QR first.', true); sndErr(); return Promise.resolve(); }
+    return queuedApi('student_scan', { s: sessionToken, st: s }).then(function (res) {
+      if (res.ok) {
+        scannedCount = (typeof res.scannedCount === 'number') ? res.scannedCount : scannedCount + 1;
+        countNum.textContent = String(scannedCount);
+        render(); saveSession(); hideBanner(); sndSuccess(); doFlash('ok');
+      } else if (res && res.reason === 'duplicate') {
+        sndDup(); doFlash('warn');
+        showBanner((res.name || 'This student') + ' is already scanned.');
+      } else { handleApiError(res); }
+    }).catch(function () { showBanner('Network error — check connection and retry.', true); });
+  }
+
+  /* ========================= QR content routing ===================== */
+  // QRs encode full URLs; we parse params leniently from any URL-like text.
+  function extractParams(text) {
+    var out = {};
+    if (!text) return out;
+    var re = /[?&]([A-Za-z_][A-Za-z0-9_]*)=([^&#\s]*)/g, m;
+    while ((m = re.exec(text)) !== null) {
+      try { out[m[1]] = decodeURIComponent(m[2]); } catch (e) { out[m[1]] = m[2]; }
+    }
+    return out;
+  }
+
+  function routeContent(text) {
+    var p = extractParams(text);
+    if (p.r && p.k) {                       // classroom QR
+      validateClassroom(p.r, p.k);
+    } else if (p.t) {                      // teacher QR
+      if (appState === 'INITIAL') { showBanner('Scan the classroom QR first.', true); sndErr(); }
+      else teacherCheckin(p.t);
+    } else if (p.s || p.st) {              // student QR
+      var tok = p.st || p.s;
+      if (appState === 'INITIAL') { showBanner('Scan the classroom QR first.', true); sndErr(); }
+      else if (appState === 'AWAITING_TEACHER') { showBanner('Teacher must check in before students.', true); sndErr(); }
+      else studentScan(tok);
+    }
+    // unknown content: ignore silently
+  }
+
+  /* ============================= camera ============================= */
+  var stream = null, scanning = false, rafId = 0, frameSkip = 0;
+  var canvas = document.createElement('canvas');
+  var ctx2d = canvas.getContext('2d', { willReadFrequently: true });
+
+  function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showBanner('Camera not available here. Use a modern browser over HTTPS.', true, true);
+      return Promise.reject(new Error('no_camera_api'));
+    }
+    return navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false
+    }).then(function (s) {
+      stream = s;
+      video.srcObject = s;
+      return video.play().catch(function () {});
+    }).then(function () {
+      startCamBtn.hidden = true;
+      scanning = true;
+      loop();
+    }).catch(function (err) {
+      var name = err && err.name;
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        showBanner('Camera permission denied. Allow camera access in your browser settings, then tap retry.', true);
+      } else if (name === 'NotFoundError') {
+        showBanner('No camera found on this device.', true);
+      } else {
+        showBanner('Could not start camera (' + (name || 'error') + '). Tap to retry.', true);
+      }
+      startCamBtn.hidden = false;
+      throw err;
+    });
+  }
+
+  function stopCamera() {
+    scanning = false;
+    if (rafId) cancelAnimationFrame(rafId), rafId = 0;
+    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+    video.srcObject = null;
+  }
+
+  function loop() {
+    if (!scanning) return;
+    rafId = requestAnimationFrame(loop);
+    frameSkip++;
+    if (frameSkip % 2) return;                 // ~30 fps decode rate: battery friendly
+    if (video.readyState < 2 || !video.videoWidth) return;
+
+    var w = video.videoWidth, h = video.videoHeight;
+    var scale = Math.min(1, 640 / w);          // downscale for speed
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    ctx2d.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    var img;
+    try { img = ctx2d.getImageData(0, 0, canvas.width, canvas.height); }
+    catch (e) { return; }
+
+    var code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+    if (!code || !code.data) return;
+
+    var now = Date.now();
+    if (code.data === lastDecode.content && now - lastDecode.time < 2500) return; // throttle same badge
+    lastDecode = { content: code.data, time: now };
+    routeContent(code.data);
+  }
+
+  startCamBtn.addEventListener('click', function () { ensureAudio(); startCamera().catch(function () {}); });
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { stopCamera(); }
+    else { loadSession(); render(); startCamera().catch(function () {}); }
+  });
+
+  /* ============================ mute toggle ========================= */
+  function renderMute() { muteBtn.textContent = muted ? '🔇' : '🔊'; }
+  muteBtn.addEventListener('click', function () {
+    muted = !muted;
+    localStorage.setItem('cothuy_muted', muted ? '1' : '0');
+    renderMute(); ensureAudio(); if (!muted) tone(660, 0.08);
+  });
+
+  /* ========================= URL params on load ===================== */
+  function handleUrlParams() {
+    var p;
+    try { p = new URLSearchParams(location.search); } catch (e) { return; }
+    var r = p.get('r'), k = p.get('k'), t = p.get('t'), s = p.get('s') || p.get('st');
+    if (r && k) { validateClassroom(r, k).catch(function () {}); }
+    else if (t || s) { showBanner('Scan the classroom QR first — then teacher / student codes will work.'); }
+  }
+
+  /* ============================== init ============================== */
+  renderMute();
+  if (!apiConfigured) {
+    showBanner('Setup needed: edit scan/config.js and set API_BASE to your deployed Apps Script /exec URL.', true, true);
+  }
+  var restored = loadSession();
+  render();
+  handleUrlParams();
+  startCamera().catch(function () { /* button shown by handler */ });
+})();
+</script>
+</body>
+</html>
