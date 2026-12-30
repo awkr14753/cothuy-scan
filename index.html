@@ -21,7 +21,7 @@
   #overlay button{pointer-events:auto;}
   header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;}
   #stateHint{background:rgba(11,18,32,.72);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.12);
-    border-radius:14px;padding:10px 14px;max-width:78%;font-size:15px;line-height:1.35;}
+    border-radius:14px;padding:10px 14px;max-width:78%;font-size:24px;line-height:1.35;text-align:center;}
   #stateHint.large{font-size:19px;font-weight:600;line-height:1.4;}
   #stateHint small{display:block;color:var(--muted);font-size:12px;margin-top:3px;}
   #muteBtn{background:rgba(11,18,32,.72);border:1px solid rgba(255,255,255,.15);color:var(--fg);
@@ -74,7 +74,17 @@
 </div>
 
 <div id="flash"></div>
-<button id="startCamBtn" hidden>Tap to start camera</button>
+
+<!-- Teacher Scan Prompt Modal (Issue #4 fix) -->
+<div id="teacherScanModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.85);z-index:2000;display:flex;align-items:center;justify-content:center;">
+  <div style="background:#1a2332;border-radius:16px;padding:30px;text-align:center;max-width:90%;box-shadow:0 8px 32px rgba(0,0,0,.5);">
+    <h2 style="color:#fff;font-size:24px;margin-bottom:15px;">📱 Please scan teacher's QR code now!</h2>
+    <p style="color:#9ca3af;font-size:16px;line-height:1.5;margin-bottom:20px;">Point your camera at the teacher badge to check in.</p>
+    <button id="teacherScanOkBtn" style="background:#3b82f6;color:white;border:none;padding:14px 32px;font-size:18px;border-radius:10px;cursor:pointer;font-weight:600;">OK, Got it!</button>
+  </div>
+</div>
+
+<button id="startCamBtn" hidden>Start Camera</button>
 <div id="banner" hidden></div>
 
 <script src="config.js"></script>
@@ -287,6 +297,10 @@
         sessionToken = res.sessionToken;
         roomLabel = res.roomLabel || res.roomName || null;
         scannedCount = 0; appState = 'AWAITING_TEACHER';
+        
+        // Show teacher scan prompt modal (Issue #4 fix)
+        document.getElementById('teacherScanModal').style.display = 'flex';
+        
         render(); saveSession(); hideBanner(); sndSuccess(); doFlash('ok');
       } else { handleApiError(res); }
     }).catch(function () { showBanner('Network error — check connection and retry.', true); });
@@ -433,6 +447,12 @@
 
   startCamBtn.addEventListener('click', function () { ensureAudio(); startCamera().catch(function () {}); });
   finishBtn.addEventListener('click', function () { sndSuccess(); doFlash('ok'); finishScanning(); });
+
+  // Teacher Scan Modal OK button (Issue #4 fix - initializes audio via user gesture)
+  document.getElementById('teacherScanOkBtn').addEventListener('click', function() {
+    ensureAudio();  // This is the critical user gesture that enables audio playback
+    document.getElementById('teacherScanModal').style.display = 'none';
+  });
 
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { stopCamera(); }
