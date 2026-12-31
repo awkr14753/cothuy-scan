@@ -76,7 +76,7 @@
 <div id="flash"></div>
 
 <!-- Teacher Scan Prompt Modal (Issue #4 fix) -->
-<div id="teacherScanModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.85);z-index:2000;display:flex;align-items:center;justify-content:center;">
+<div id="teacherScanModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.85);z-index:2000;align-items:center;justify-content:center;">
   <div style="background:#1a2332;border-radius:16px;padding:30px;text-align:center;max-width:90%;box-shadow:0 8px 32px rgba(0,0,0,.5);">
     <h2 style="color:#fff;font-size:24px;margin-bottom:15px;">📱 Please scan teacher's QR code now!</h2>
     <p style="color:#9ca3af;font-size:16px;line-height:1.5;margin-bottom:20px;">Point your camera at the teacher badge to check in.</p>
@@ -452,6 +452,7 @@
   document.getElementById('teacherScanOkBtn').addEventListener('click', function() {
     ensureAudio();  // This is the critical user gesture that enables audio playback
     document.getElementById('teacherScanModal').style.display = 'none';
+    render();       // Defensive: keep header in sync with current state after dismissal
   });
 
   document.addEventListener('visibilitychange', function () {
