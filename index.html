@@ -22,7 +22,6 @@
   header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;}
   #stateHint{background:rgba(11,18,32,.72);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.12);
     border-radius:14px;padding:10px 14px;max-width:78%;font-size:24px;line-height:1.35;text-align:center;}
-  #stateHint.large{font-size:19px;font-weight:600;line-height:1.4;}
   #stateHint small{display:block;color:var(--muted);font-size:12px;margin-top:3px;}
   #muteBtn{background:rgba(11,18,32,.72);border:1px solid rgba(255,255,255,.15);color:var(--fg);
     border-radius:12px;width:46px;height:46px;font-size:20px;flex:0 0 auto;}
@@ -33,6 +32,10 @@
   @keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-9px)}40%{transform:translateX(8px)}60%{transform:translateX(-6px)}80%{transform:translateX(5px)}}
   #teacherTag{background:rgba(17,26,46,.8);border:1px solid rgba(255,255,255,.12);border-radius:999px;
     padding:5px 14px;font-size:13px;color:var(--muted);}
+  #roomTag{background:rgba(17,26,46,.8);border:1px solid rgba(255,255,255,.12);border-radius:999px;
+    padding:5px 14px;font-size:13px;color:var(--muted);}
+  #lastScan{background:rgba(17,26,46,.85);border:1px solid rgba(255,255,255,.15);border-radius:999px;
+    padding:7px 16px;font-size:14px;color:var(--fg);}
   #bottom{display:flex;flex-direction:column;align-items:center;gap:10px;}
   #counterPill{background:rgba(17,26,46,.85);border:1px solid rgba(255,255,255,.15);border-radius:999px;
     padding:9px 20px;font-size:16px;font-weight:600;}
@@ -65,9 +68,11 @@
   </header>
   <div id="mid">
     <div id="frameGuide"></div>
-    <div id="teacherTag" hidden></div>
   </div>
   <div id="bottom">
+    <div id="roomTag" hidden></div>
+    <div id="teacherTag" hidden></div>
+    <div id="lastScan" hidden></div>
     <div id="counterPill" hidden>Students scanned: <span id="countNum">0</span></div>
     <button id="finishBtn" hidden>Finished Scanning</button>
   </div>
@@ -105,6 +110,8 @@
   var muteBtn     = document.getElementById('muteBtn');
   var frameGuide  = document.getElementById('frameGuide');
   var teacherTag  = document.getElementById('teacherTag');
+  var roomTag     = document.getElementById('roomTag');
+  var lastScan    = document.getElementById('lastScan');
   var counterPill = document.getElementById('counterPill');
   var countNum    = document.getElementById('countNum');
   var flash       = document.getElementById('flash');
@@ -119,6 +126,7 @@
   var roomLabel    = null;
   var teacherName  = null;
   var scannedCount = 0;
+  var lastStudent  = null;   // name of most recent successful student scan (Issue #3)
 
   var muted = localStorage.getItem('cothuy_muted') === '1';
   var lastDecode = { content: null, time: 0 };
@@ -231,25 +239,45 @@
     return false;
   }
   function clearSession() {
-    sessionToken = null; roomLabel = null; teacherName = null; scannedCount = 0;
+    sessionToken = null; roomLabel = null; teacherName = null; scannedCount = 0; lastStudent = null;
     try { sessionStorage.removeItem('cothuy_session'); } catch (e) {}
   }
 
   /* ========================= UI rendering =========================== */
   function render() {
     if (appState === 'INITIAL') {
+      stateHint.className = '';
       stateHint.innerHTML = 'Scan the classroom QR code<small>Teacher &amp; student codes only work after the room is validated</small>';
       counterPill.hidden = true; teacherTag.hidden = true; finishBtn.hidden = true;
+      roomTag.hidden = true; lastScan.hidden = true;
     } else if (appState === 'AWAITING_TEACHER') {
-      stateHint.className = 'large';
-      stateHint.innerHTML = 'Room: <b>' + escapeHtml(roomLabel || '?') + '</b><small>Teacher: scan your own teacher QR to check in</small>';
+      // Issue #1: full-size prompt. Room label moved to the bottom stack so it stays visible.
+      stateHint.className = '';
+      stateHint.innerHTML = 'Room validated<small>Now scan the teacher QR to check in</small>';
       counterPill.hidden = true; teacherTag.hidden = true; finishBtn.hidden = false;
+      roomTag.hidden = false; roomTag.textContent = 'Room: ' + (roomLabel || '?');
+      lastScan.hidden = true;
     } else if (appState === 'SCANNING') {
       stateHint.className = '';
       stateHint.innerHTML = 'Scan student badges<small>Keep scanning — one beep per new student</small>';
       counterPill.hidden = false; countNum.textContent = String(scannedCount);
-      teacherTag.hidden = !teacherName; teacherTag.textContent = teacherName ? ('✓ ' + teacherName) : '';
+      // Issue #2: teacher tag is persistent context in the bottom stack.
+      teacherTag.hidden = !teacherName;
+      teacherTag.textContent = teacherName ? ('✓ Teacher: ' + teacherName) : '';
       finishBtn.hidden = false;
+      roomTag.hidden = false; roomTag.textContent = 'Room: ' + (roomLabel || '?');
+      // Issue #3: last successfully scanned student, shown under the camera box.
+      if (lastStudent) {
+        lastScan.hidden = false;
+        lastScan.textContent = '';
+        lastScan.appendChild(document.createTextNode('Last scan: '));
+        var bEl = document.createElement('b');
+        bEl.textContent = lastStudent;
+        bEl.style.color = 'var(--ok)';
+        lastScan.appendChild(bEl);
+      } else {
+        lastScan.hidden = true;
+      }
     }
   }
   function escapeHtml(s) {
@@ -337,6 +365,7 @@
       if (res.ok) {
         scannedCount = (typeof res.scannedCount === 'number') ? res.scannedCount : scannedCount + 1;
         countNum.textContent = String(scannedCount);
+        lastStudent = res.studentName || null;   // Issue #3: show who was just checked in
         render(); saveSession(); hideBanner(); sndSuccess(); doFlash('ok');
       } else if (res && res.reason === 'duplicate') {
         sndDup(); doFlash('warn');
